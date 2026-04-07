@@ -1,0 +1,92 @@
+name: Build macOS App
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'certificate_app_mac.py'
+      - 'requirements.txt'
+      - '.github/workflows/build-macos-app.yml'
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+            artifact_name: AIWIN-mac-app-intel
+            zip_name: AIWIN合格证批量生成工具-macos-intel.zip
+
+          - runner: macos-14
+            arch: arm64
+            artifact_name: AIWIN-mac-app-arm64
+            zip_name: AIWIN合格证批量生成工具-macos-arm64.zip
+
+    name: Build on ${{ matrix.runner }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Show environment info
+        run: |
+          python --version
+          which python
+          uname -a
+          sw_vers
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify imports
+        run: |
+          python - <<'PY'
+          import tkinter
+          import fitz
+          import openpyxl
+          print("tkinter / fitz / openpyxl import OK")
+          PY
+
+      - name: Build app bundle
+        run: |
+          python -m PyInstaller \
+            --noconfirm \
+            --clean \
+            --windowed \
+            --target-arch ${{ matrix.arch }} \
+            --name "AIWIN合格证批量生成工具" \
+            --osx-bundle-identifier "com.aiwin.certificate.app" \
+            certificate_app_mac.py
+
+      - name: Verify built binary architecture
+        run: |
+          file "dist/AIWIN合格证批量生成工具.app/Contents/MacOS/AIWIN合格证批量生成工具"
+          lipo -archs "dist/AIWIN合格证批量生成工具.app/Contents/MacOS/AIWIN合格证批量生成工具" || true
+
+      - name: Zip app bundle
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "dist/AIWIN合格证批量生成工具.app" \
+            "dist/${{ matrix.zip_name }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.zip_name }}
+          if-no-files-found: error
+          retention-days: 14
